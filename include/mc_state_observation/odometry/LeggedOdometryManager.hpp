@@ -66,6 +66,7 @@ void LeggedOdometryManager::initContacts(const mc_control::MCController & ctl,
   const auto & robot = ctl.robot(robotName_);
 
   double sumForceRatios_position = 0.0;
+  double sumForces_position = 0.0;
   posUpdatable_ = false;
   newContacts_.clear();
   maintainedContacts_.clear();
@@ -78,6 +79,7 @@ void LeggedOdometryManager::initContacts(const mc_control::MCController & ctl,
     if constexpr(!std::is_same_v<OnNewContactObserver, std::nullptr_t>) { (*runParams.onNewContactFn)(newContact); }
   };
 
+  // [this, &robot, &runParams, &sumForces_position, &ctl](LoContactWithSensor & maintainedContact)
   auto onMaintainedContact =
       [this, &robot, &runParams, &sumForceRatios_position, &ctl](LoContactWithSensor & maintainedContact)
   {
@@ -101,6 +103,7 @@ void LeggedOdometryManager::initContacts(const mc_control::MCController & ctl,
         getContactKinematics(maintainedContact, robot.forceSensor(maintainedContact.name()));
 
     sumForceRatios_position += maintainedContact.forceRatio();
+    // sumForces_position += maintainedContact.forceNorm();
 
     maintainedContact.contactFbKine_ = worldContactKine.getInverse() * worldFbKine;
     maintainedContact.worldFbKineFromRef_ = maintainedContact.worldRefKine_ * maintainedContact.contactFbKine_;
@@ -130,6 +133,8 @@ void LeggedOdometryManager::initContacts(const mc_control::MCController & ctl,
   {
     if(forceRatioBasedWeighting_) { mContact->lambda(mContact->forceRatio() / sumForceRatios_position); }
     else { mContact->lambda(1.0 / maintainedContacts_.size()); }
+    // if(sumForces_position > 1e-6) { mContact->lambda(mContact->forceNorm() / sumForces_position); }
+    // else { mContact->lambda(0.0); }
   }
 }
 

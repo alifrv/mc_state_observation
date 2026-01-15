@@ -28,6 +28,12 @@ void MCWaiko::configure(const mc_control::MCController & ctl, const mc_rtc::Conf
   robot_ = config("robot", ctl.robot().name());
   imuSensor_ = config("imuSensor", ctl.robot().bodySensor().name());
 
+  // if(ctl.realRobot(robot_).hasBodySensor("VisualGyroSensor"))
+  // {
+  //   unsigned long delayedOriBufferCapacity = static_cast<unsigned long>(10 / ctl.timeStep);
+  //   estimator_.setBufferCapacity(delayedOriBufferCapacity);
+  // }
+
   config("maxAnchorFrameDiscontinuity", maxAnchorFrameDiscontinuity_);
   config("updateRobot", updateRobot_);
   config("updateSensor", updateSensor_);

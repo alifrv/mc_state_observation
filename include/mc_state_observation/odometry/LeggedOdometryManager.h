@@ -46,6 +46,13 @@ public:
   inline double forceRatio() const noexcept { return forceRatio_; }
   inline double lifeTime() const noexcept { return lifeTime_; }
   inline double correctionWeightingCoeff() const noexcept { return correctionWeightingCoeff_; }
+  // inline void resetLifeTime() { lifeTime_ = 0.0; }
+  // inline void lifeTimeIncrement(double dt) { lifeTime_ += dt; }
+  // inline void weightingCoeff(double weightingCoeff) { weightingCoeff_ = weightingCoeff; }
+
+  // inline double lambda() const noexcept { return lambda_; }
+  // inline double lifeTime() const noexcept { return lifeTime_; }
+  // inline double weightingCoeff() const noexcept { return weightingCoeff_; }
 
 public:
   // reference of the contact in the world
@@ -76,6 +83,12 @@ protected:
   double lifeTime_;
   // defines the weighting of the contribution of the newly "measured" reference pose of the contact and the current one
   double correctionWeightingCoeff_;
+  // // weighing coefficient for the anchor point computation
+  // double lambda_;
+  // // time ellapsed since the creation of the contact.
+  // double lifeTime_;
+  // // defines the weighting of the contribution of the newly "measured" reference pose of the contact and the current
+  // one double weightingCoeff_;
 };
 
 /// @brief Structure that implements all the necessary functions to perform legged odometry.

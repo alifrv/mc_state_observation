@@ -5,17 +5,31 @@
 #include <boost/circular_buffer.hpp>
 #include <mc_state_observation/odometry/LeggedOdometryManager.h>
 
+#include <boost/circular_buffer.hpp>
 #include <forward_list>
 #include <state-observation/observer/waiko-humanoid.hpp>
 #include <state-observation/tools/measurements-manager/Contact.hpp>
 #include <state-observation/tools/odometry/legged-odometry-manager.hpp>
 #include <state-observation/tools/rigid-body-kinematics.hpp>
 
+#include <forward_list>
+#include <mc_state_observation/odometry/LeggedOdometryManager.h>
+#include <state-observation/observer/waiko.hpp>
+
 namespace mc_state_observation
 {
 
 struct MCWaiko : public mc_observers::Observer
 {
+  /// @brief Structure containing information about delayed orientation measurements.
+  struct DelayedOriMeasurement
+  {
+    stateObservation::Matrix3 meas_;
+    double gain_;
+    stateObservation::kine::Kinematics updatedPoseWithoutMeas_;
+    stateObservation::kine::Kinematics updatedPoseWithMeas_;
+  };
+
   // we define MCKineticsObserver as a friend as it can instantiate this observer as a backup
   friend struct MCKineticsObserver;
   EIGEN_MAKE_ALIGNED_OPERATOR_NEW
@@ -48,6 +62,7 @@ public:
    * @param odomRobot Robot with the kinematics of the control robot but with updated joint values.
    */
   void runEstimator(const mc_control::MCController & ctl);
+  void runTiltEstimator(const mc_control::MCController & ctl, const mc_rbdyn::Robot & odomRobot);
 
   /// @brief Updates the real robot and/or the IMU signal using our estimation results
   /// @param ctl Controller
@@ -125,6 +140,7 @@ public:
   stateObservation::kine::Kinematics estimatedWorldImuKine_;
   // estimated kinematics of the floating base in the world
   stateObservation::kine::Kinematics estimatedWorldFbKine_;
+  stateObservation::kine::Kinematics correctedWorldImuKine_;
 
 protected:
   // category to plot the estimator in
@@ -179,6 +195,7 @@ protected:
   std::string anchorFrameFunction_;
   // instance of the Tilt Estimator for humanoid robots.
   stateObservation::WaikoHumanoid estimator_;
+  // stateObservation::Waiko estimator_;
 
   /* kinematics used for computation */
   // kinematics of the IMU in the floating base after the encoders update
@@ -194,6 +211,15 @@ protected:
 
   /* Floating base's kinematics */
   // Eigen::Matrix3d R_0_fb_; // estimated orientation of the floating base in the world frame
+  // The observed tilt of the sensor
+  Eigen::Matrix3d estimatedRotationIMU_;
+  /// State vector estimated by the Tilt Observer
+  stateObservation::Vector xk_;
+  // estimated kinematics of the floating base in the world
+  stateObservation::kine::Kinematics correctedWorldFbKine_;
+
+  /* Floating base's kinematics */
+  Eigen::Matrix3d R_0_fb_; // estimated orientation of the floating base in the world frame
   sva::PTransformd poseW_; ///< Estimated pose of the floating-base in world frame */
   sva::MotionVecd velW_; ///< Estimated velocity of the floating-base in world frame */
 
@@ -234,6 +260,13 @@ protected:
   sva::PTransformd zeroPose_;
   // zero velocity or acceleration
   sva::MotionVecd zeroMotion_;
+  double mu_contacts_ = 2;
+  double mu_gyroscope_ = 2;
+  double lambda_contacts_ = 2;
+  double gamma_contacts_ = 1;
+
+  // delayed IMU orientation measurement
+  DelayedOriMeasurement delayedOriMeas_;
 };
 
 } // namespace mc_state_observation

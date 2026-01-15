@@ -140,12 +140,12 @@ void LeggedOdometryManager::updateFbAndContacts(const mc_control::MCController &
   const auto & robot = ctl.robot(robotName_);
 
   double sumForceRatios_orientation = 0.0;
+  double sumForces_orientation = 0.0;
 
   // indicates if the orientation can be updated from the current contacts or not
   bool oriUpdatable = false;
 
   // if the given orientation is only a tilt, we compute the yaw using the one of the contacts
-
   if(!params.oriIsAttitude)
   {
     const stateObservation::Matrix3 & tilt = *(params.tiltOrAttitudeMeas);
@@ -198,6 +198,24 @@ void LeggedOdometryManager::updateFbAndContacts(const mc_control::MCController &
 
         auto end = std::chrono::high_resolution_clock::now();
         iterTime_ += std::chrono::duration<double, std::micro>(end - start).count();
+        // double u = contact1.forceNorm() / sumForces_orientation;
+
+        // stateObservation::Matrix3 diffRot = R1.transpose() * R2;
+
+        // stateObservation::Vector3 diffRotVector =
+        //     (1.0 - u)
+        //     * stateObservation::kine::skewSymmetricToRotationVector(
+        //         diffRot); // we perform the multiplication by the weighting coefficient now so a
+        //                   // zero coefficient gives a unit rotation matrix and not a zero matrix
+
+        // stateObservation::AngleAxis diffRotAngleAxis =
+        // stateObservation::kine::rotationVectorToAngleAxis(diffRotVector);
+
+        // stateObservation::Matrix3 diffRotMatrix =
+        //     stateObservation::kine::Orientation(diffRotAngleAxis).toMatrix3(); // exp( (1 - u) * log(R1^T R2) )
+
+        // stateObservation::Matrix3 meanOri = R1 * diffRotMatrix;
+        // fbKine_.orientation = stateObservation::kine::mergeRoll1Pitch1WithYaw2AxisAgnostic(tilt, meanOri);
       }
     }
     else
@@ -209,6 +227,8 @@ void LeggedOdometryManager::updateFbAndContacts(const mc_control::MCController &
 
       auto end = std::chrono::high_resolution_clock::now();
       iterTime_ += std::chrono::duration<double, std::micro>(end - start).count();
+      // fbKine_.orientation =
+      //     stateObservation::kine::mergeRoll1Pitch1WithYaw2AxisAgnostic(tilt, fbKine_.orientation.toMatrix3());
     }
   }
   else
@@ -592,6 +612,7 @@ const so::kine::Kinematics & LeggedOdometryManager::getContactKinematics(LoConta
     // the contact surface frame directly.
     contact.currentWorldKine_ = worldSensorKine;
     contact.forceMeas(fs.wrenchWithoutGravity(odometryRobot()).force());
+    // contact.forceNorm(fs.wrenchWithoutGravity(odometryRobot()).force().norm());
   }
   else // the kinematics of the contact are the ones of the associated surface
   {
@@ -626,6 +647,8 @@ const so::kine::Kinematics & LeggedOdometryManager::getContactKinematics(LoConta
     contact.forceRatio(contact.forceMeas().z()
                        / (contact.forceMeas().head(2).norm()
                           + 1e-6 * odometryRobot().mass() * stateObservation::cst::gravityConstant));
+    // contact.forceNorm(
+    //     (contact.contactSensorPose_.orientation * fs.wrenchWithoutGravity(odometryRobot()).force()).norm());
   }
 
   return contact.currentWorldKine_;
@@ -655,6 +678,14 @@ void LeggedOdometryManager::addContactLogEntries(const mc_control::MCController 
   logger.addLogEntry(
       category_ + "_contacts_" + contactName + "_realRobot_ori", &contact, [&ctl, &contact, this]()
       { return Eigen::Quaterniond(ctl.realRobot(robotName_).surfacePose(contact.surface()).rotation()); });
+  // logger.addLogEntry(category_ + "_contacts_" + contactName + "_realRobot_pos", &contact,
+  //                    [&ctl, &contact, this]()
+  //                    { return ctl.realRobot(robotName_).surfacePose(contact.surface()).translation(); });
+  // logger.addLogEntry(category_ + "_contacts_" + contactName + "_realRobot_ori", &contact,
+  //                    [&ctl, &contact, this]() {
+  //                      return
+  //                      Eigen::Quaterniond(ctl.realRobot(robotName_).surfacePose(contact.surface()).rotation());
+  //                    });
 
   logger.addLogEntry(category_ + "_contacts_" + contactName + "_isSet", &contact,
                      [&contact]() -> std::string { return contact.isSet() ? "Set" : "notSet"; });
@@ -669,6 +700,12 @@ void LeggedOdometryManager::addContactLogEntries(const mc_control::MCController 
                      [&contact]() -> double { return contact.lifeTime(); });
   logger.addLogEntry(category_ + "_contacts_" + contactName + "_correctionWeightingCoeff", &contact,
                      [&contact]() -> double { return contact.correctionWeightingCoeff(); });
+  // logger.addLogEntry(category_ + "_contacts_" + contactName + "_forceNorm", &contact,
+  //                    [&contact]() -> double { return contact.forceNorm(); });
+  // logger.addLogEntry(category_ + "_contacts_" + contactName + "_lifeTime", &contact,
+  //                    [&contact]() -> double { return contact.lifeTime(); });
+  // logger.addLogEntry(category_ + "_contacts_" + contactName + "_weightingCoeff", &contact,
+  //                    [&contact]() -> double { return contact.weightingCoeff(); });
 }
 
 void LeggedOdometryManager::removeContactLogEntries(mc_rtc::Logger & logger, const LoContactWithSensor & contact)
@@ -696,6 +733,11 @@ void LeggedOdometryManager::correctContactsRef()
     // double tau = ctl_dt_ / (kappa_ * mContact->lifeTime());
     mContact->correctionWeightingCoeff((1 - lambdaInf_) * exp(-kappa_ * mContact->lifeTime()) + lambdaInf_);
 
+    // mContact->newIncomingWorldRefKine_ = recomputeContactKinematics(*mContact);
+
+    // // double tau = ctl_dt_ / (kappa_ * mContact->lifeTime());
+    // mContact->weightingCoeff((1 - lambdaInf_) * exp(-kappa_ * mContact->lifeTime()) + lambdaInf_);
+
     so::kine::Orientation Rtilde(so::Matrix3(mContact->worldRefKineBeforeCorrection_.orientation.toMatrix3().transpose()
                                              * mContact->newIncomingWorldRefKine_.orientation.toMatrix3()));
 
@@ -712,6 +754,12 @@ void LeggedOdometryManager::correctContactsRef()
     auto end = std::chrono::high_resolution_clock::now();
     iterTime_ += std::chrono::duration<double, std::micro>(end - start).count();
 
+    //                 * so::kine::rotationVectorToRotationMatrix(mContact->weightingCoeff() / 2.0 * logRtilde));
+
+    // mContact->worldRefKine_.position =
+    //     mContact->worldRefKine_.position()
+    //     + mContact->weightingCoeff()
+    //           * (mContact->newIncomingWorldRefKine_.position() - mContact->worldRefKine_.position());
     if(odometryType_ == measurements::OdometryType::Flat) { mContact->worldRefKine_.position()(2) = 0.0; }
   }
 
