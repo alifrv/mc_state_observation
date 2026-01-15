@@ -1,6 +1,8 @@
 /* Copyright 2017-2020 CNRS-AIST JRL, CNRS-UM LIRMM */
 #include <mc_observers/ObserverMacros.h>
 #include <mc_rtc/logging.h>
+#include <SpaceVecAlg/EigenTypedef.h>
+#include <SpaceVecAlg/SpaceVecAlg>
 
 #include <mc_state_observation/MCKineticsObserver.h>
 #include <mc_state_observation/gui_helpers.h>
@@ -11,8 +13,8 @@ namespace so = stateObservation;
 namespace mc_state_observation
 {
 MCKineticsObserver::MCKineticsObserver(const std::string & type, double dt)
-: mc_observers::Observer(type, dt), maxContacts_(3), maxIMUs_(1), observer_(maxContacts_, maxIMUs_),
-  tiltObserver_(type, dt, true)
+: mc_observers::Observer(type, dt), maxContacts_(4), maxIMUs_(1), observer_(maxContacts_, maxIMUs_),
+  tiltObserver_(type, dt, true), mass_(0.0)
 {
   observer_.setSamplingTime(dt);
 }
@@ -38,6 +40,11 @@ void MCKineticsObserver::configure(const mc_control::MCController & ctl, const m
 
   config("debug", debug_);
   config("verbose", verbose_);
+  if(config.has("mass"))
+  {
+    config("mass", mass_);
+    mass(mass_);
+  }
 
   // we set the desired type of odometry
   auto leggedOdomConfig = config("leggedOdometry");
@@ -149,7 +156,10 @@ void MCKineticsObserver::configure(const mc_control::MCController & ctl, const m
   observer_.setWithAccelerationEstimation(config("withAccelerationEstimation"));
 
   if(config.has("withDampingInMatrixA")) { observer_.setWithDampingInMatrixA(config("withDampingInMatrixA")); }
-
+  // if(config.has("withContactStateCovRemoval"))
+  // {
+  //   observer_.setWithContactStateCovRemoval(config("withContactStateCovRemoval"));
+  // }
   if(config.has("withAdaptativeContactProcessCov"))
   {
     observer_.setWithAdaptativeContactProcessCov(config("withAdaptativeContactProcessCov"));
@@ -306,6 +316,17 @@ void MCKineticsObserver::configure(const mc_control::MCController & ctl, const m
   nanBehaviourCategory.insert(nanBehaviourCategory.end(), {"ObserverPipelines", ctl.observerPipeline().name(), name()});
   ctl.gui()->addElement({nanBehaviourCategory},
                         mc_rtc::gui::Button("SimulateNanBehaviour", [this]() { observer_.nanDetected_ = true; }));
+
+  // export value configuration
+  if(config.has("exportValue"))
+  {
+    auto exportValueConfig = config("exportValue");
+    if(exportValueConfig.has("exportContactWrench")) { exportValueConfig("exportContactWrench", exportContactWrench_); }
+    if(exportValueConfig.has("exportExternalWrench"))
+    {
+      exportValueConfig("exportExternalWrench", exportExternalWrench_);
+    }
+  }
 }
 
 void MCKineticsObserver::setObserverCovariances()
@@ -369,8 +390,7 @@ void MCKineticsObserver::reset(const mc_control::MCController & ctl)
   }
 
   inertiaWaist_ = mergeMbg.nodeByName(realRobotModule.mb.body(0).name())->body.inertia();
-  mass(ctl.realRobot(robot_).mass());
-
+  if(mass_ < 1.00) { mass(ctl.realRobot(robot_).mass()); }
   if(debug_) { mc_rtc::log::info("inertiaWaist = {}", inertiaWaist_); }
 
   /* Initialization of variables */
@@ -748,6 +768,9 @@ void MCKineticsObserver::update(mc_control::MCController & ctl) // this function
   update(realRobot);
   realRobot.forwardKinematics();
   realRobot.forwardVelocity();
+
+  // export values
+  exportEstimatedValue(ctl);
 }
 
 // used only to update the visual representation of the estimated robot
@@ -1214,6 +1237,9 @@ void MCKineticsObserver::addToLogger(const mc_control::MCController & ctl,
                      });
   logger.addLogEntry(category_ + "_debug_config_OdometryType",
                      [this]() -> std::string { return measurements::odometryTypeToSstring(odometryType_); });
+  // logger.addLogEntry(category_ + "_debug_config_withContactStateCovRemoval",
+  //                    [this]() -> std::string { return observer_.getWithContactStateCovRemoval() ? "True" : "False";
+  //                    });
 
   logger.addLogEntry(category_ + "_debug_config_withAdaptativeContactProcessCov", [this]() -> std::string
                      { return observer_.getWithAdaptativeContactProcessCov() ? "True" : "False"; });
@@ -1655,7 +1681,7 @@ void MCKineticsObserver::setOdometryType(const std::string & newOdometryType)
   // tiltObserver_.setOdometryType(odometryType_);   // probleme ici peut etre ?
 }
 
-void MCKineticsObserver::addToGUI(const mc_control::MCController &,
+void MCKineticsObserver::addToGUI(const mc_control::MCController & ctl,
                                   mc_rtc::gui::StateBuilder & gui,
                                   const std::vector<std::string> & category)
 {
@@ -1942,23 +1968,27 @@ void MCKineticsObserver::addContactLogEntries(const mc_control::MCController & c
                      [this, &contact]() -> Eigen::Vector3d
                      { return observer_.getCentroidContactWrench(contact.id()).segment(3, observer_.sizeTorque); });
 
-  logger.addLogEntry(category_ + "_debug_contactKine_" + contact.name() + "_inputCentroidContactKine_position",
+  logger.addLogEntry(contactsManager_.getObserverName() + category_ + "_debug_contactKine_" + contact.name()
+                         + "_inputCentroidContactKine_position",
                      &contact, [this, &contact]() -> Eigen::Vector3d
                      { return observer_.getCentroidContactInputKine(contact.id()).position(); });
 
   logger.addLogEntry(
-      category_ + "_debug_contactKine_" + contact.name() + "_inputCentroidContactKine_orientation", &contact,
-      [this, &contact]() -> Eigen::Quaternion<double>
+      contactsManager_.getObserverName() + "_debug_contactKine_" + contact.name()
+          + "_inputCentroidContactKine_orientation",
+      &contact, [this, &contact]() -> Eigen::Quaternion<double>
       { return observer_.getCentroidContactInputKine(contact.id()).orientation.inverse().toQuaternion(); });
-  logger.addLogEntry(category_ + "_debug_contactKine_" + contact.name() + "_inputCentroidContactKine_linVel", &contact,
-                     [this, &contact]() -> Eigen::Vector3d
+  logger.addLogEntry(contactsManager_.getObserverName() + "_debug_contactKine_" + contact.name()
+                         + "_inputCentroidContactKine_linVel",
+                     &contact, [this, &contact]() -> Eigen::Vector3d
                      { return observer_.getCentroidContactInputKine(contact.id()).linVel(); });
 
-  logger.addLogEntry(category_ + "_debug_contactKine_" + contact.name() + "_inputCentroidContactKine_angVel", &contact,
-                     [this, &contact]() -> Eigen::Vector3d
+  logger.addLogEntry(contactsManager_.getObserverName() + "_debug_contactKine_" + contact.name()
+                         + "_inputCentroidContactKine_angVel",
+                     &contact, [this, &contact]() -> Eigen::Vector3d
                      { return observer_.getCentroidContactInputKine(contact.id()).angVel(); });
   logger.addLogEntry(
-      category_ + "_debug_contactKine_" + contact.name() + "_realRobot_position", &contact,
+      contactsManager_.getObserverName() + "_debug_contactKine_" + contact.name() + "_realRobot_position", &contact,
       [this, &contact, &ctl]() -> Eigen::Vector3d
       {
         const auto & robot = ctl.robot(robot_);
@@ -2042,6 +2072,12 @@ void MCKineticsObserver::addContactMeasurementsLogEntries(mc_rtc::Logger & logge
   logger.addLogEntry(category_ + "_MEKF_measurements_contacts_torque_" + contact.name() + "_viscoAfterCorrection",
                      &contact, [&contact]() -> Eigen::Vector3d
                      { return contact.viscoElasticWrenchAfterCorrection_.segment(3, 3); });
+  // logger.addLogEntry(category_ + "_MEKF_measurements_contacts_force_" + contact.name() + "_viscoAfterCorrection",
+  //                    &contact, [&contact]() -> Eigen::Vector3d
+  //                    { return contact.viscoElasticWrenchAfterCorrection_.segment(0, 3); });
+  // logger.addLogEntry(category_ + "_MEKF_measurements_contacts_torque_" + contact.name() + "_viscoAfterCorrection",
+  //                    &contact, [&contact]() -> Eigen::Vector3d
+  //                    { return contact.viscoElasticWrenchAfterCorrection_.segment(3, 3); });
 
   // Measurements
   logger.addLogEntry(category_ + "_MEKF_measurements_contacts_force_" + contact.name() + "_measured", &contact,
@@ -2106,6 +2142,73 @@ void MCKineticsObserver::removeContactMeasurementsLogEntries(mc_rtc::Logger & lo
   logger.removeLogEntry(category_ + "_measurements_contacts_torque_" + contact.name() + "_measured");
   logger.removeLogEntry(category_ + "_measurements_contacts_torque_" + contact.name() + "_predicted");
   logger.removeLogEntry(category_ + "_measurements_contacts_torque_" + contact.name() + "_corrected");
+}
+
+//////////////////////////////////////////////////////
+///////////// Export Value Function //////////////////
+//////////////////////////////////////////////////////
+
+void MCKineticsObserver::exportEstimatedValue(mc_control::MCController & ctl)
+{
+  // Remove old values
+  // TODO: change belows program to more smart way.
+  for(unsigned int i = 0; i < maxContacts_; i++)
+  {
+    if(!ctl.datastore().has(robot_ + "::estimatedContactWrench_" + std::to_string(i)))
+    {
+      ctl.datastore().make<sva::ForceVecd>(robot_ + "::estimatedContactWrench_" + std::to_string(i),
+                                           observer_.getContactWrench(i));
+    }
+  }
+  if(!ctl.datastore().has(robot_ + "::estimatedExternalWrench_raw(deleteLater)"))
+  {
+    ctl.datastore().make<sva::ForceVecd>(robot_ + "::estimatedExternalWrench_raw(deleteLater)",
+                                         observer_.getUnmodeledWrench());
+  }
+
+  // get Centroid kinematics
+  worldCentroidKine_ = observer_.getGlobalCentroidKinematics();
+
+  // transform kinematics to PTransformd
+  worldCentroidKinePTrans_.rotation() = worldCentroidKine_.orientation.toMatrix3().transpose();
+  worldCentroidKinePTrans_.translation() = worldCentroidKine_.position();
+
+  /* Export Estimated Values */
+  for(unsigned int i = 0; i < maxContacts_; i++)
+  {
+    if(exportContactWrench_)
+    {
+      ctl.datastore().assign<sva::ForceVecd>(robot_ + "::estimatedContactWrench_" + std::to_string(i),
+                                             observer_.getContactWrench(i));
+    }
+  }
+  if(exportExternalWrench_)
+  {
+
+    ctl.datastore().assign<sva::ForceVecd>(robot_ + "::estimatedExternalWrench_raw(deleteLater)",
+                                           observer_.getUnmodeledWrench());
+
+    if(!ctl.datastore().has(robot_ + "::worldCentroidKinePTrans")
+       || !ctl.datastore().has(robot_ + "::estimatedExternalWrench_Force")
+       || !ctl.datastore().has(robot_ + "::estimatedExternalWrench_Torque"))
+    {
+      ctl.datastore().make<sva::PTransformd>(robot_ + "::worldCentroidKinePTrans", worldCentroidKinePTrans_);
+      ctl.datastore().make<Eigen::Vector3d>(
+          robot_ + "::estimatedExternalWrench_Force",
+          observer_.getCurrentStateVector().segment(observer_.unmodeledForceIndex(), observer_.sizeForce));
+      ctl.datastore().make<Eigen::Vector3d>(
+          robot_ + "::estimatedExternalWrench_Torque",
+          observer_.getCurrentStateVector().segment(observer_.unmodeledTorqueIndex(), observer_.sizeTorque));
+    }
+
+    ctl.datastore().assign<sva::PTransformd>(robot_ + "::worldCentroidKinePTrans", worldCentroidKinePTrans_);
+    ctl.datastore().assign<Eigen::Vector3d>(
+        robot_ + "::estimatedExternalWrench_Force",
+        observer_.getCurrentStateVector().segment(observer_.unmodeledForceIndex(), observer_.sizeForce));
+    ctl.datastore().assign<Eigen::Vector3d>(
+        robot_ + "::estimatedExternalWrench_Torque",
+        observer_.getCurrentStateVector().segment(observer_.unmodeledTorqueIndex(), observer_.sizeTorque));
+  }
 }
 
 } // namespace mc_state_observation
